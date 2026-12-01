@@ -306,7 +306,30 @@ func parseSingboxJSON(raw, subID, subTag string) ([]model.Node, error) {
 			uuid := strVal(ob["uuid"], "")
 			sni := nestedStr(ob, "tls", "server_name")
 			flow := strVal(ob["flow"], "")
-			uri = fmt.Sprintf("vless://%s@%s:%d?encryption=none&security=tls&sni=%s&flow=%s#%s", uuid, host, port, url.QueryEscape(sni), url.QueryEscape(flow), url.PathEscape(tag))
+			// sing-box reality: tls.reality.{enabled,public_key,short_id}
+			// Old code hard-coded security=tls, which dropped pbk/sid
+			// for every reality node as soon as the subscription refreshed.
+			if pbk, sid, rSni, isReality := singboxReality(ob); isReality {
+				if rSni != "" {
+					sni = rSni
+				}
+				q := url.Values{}
+				q.Set("encryption", "none")
+				q.Set("security", "reality")
+				q.Set("pbk", pbk)
+				if sid != "" {
+					q.Set("sid", sid)
+				}
+				if sni != "" {
+					q.Set("sni", sni)
+				}
+				if flow != "" {
+					q.Set("flow", flow)
+				}
+				uri = fmt.Sprintf("vless://%s@%s:%d?%s#%s", uuid, host, port, q.Encode(), url.PathEscape(tag))
+			} else {
+				uri = fmt.Sprintf("vless://%s@%s:%d?encryption=none&security=tls&sni=%s&flow=%s#%s", uuid, host, port, url.QueryEscape(sni), url.QueryEscape(flow), url.PathEscape(tag))
+			}
 		case "hysteria2":
 			pass := strVal(ob["password"], "")
 			sni := nestedStr(ob, "tls", "server_name")
@@ -654,6 +677,40 @@ func nestedStr(m map[string]any, k1, k2 string) string {
 		return strVal(sub[k2], "")
 	}
 	return ""
+}
+
+// singboxReality extracts reality parameters from a sing-box outbound.
+// Shape: {"tls":{"reality":{"enabled":true,"public_key":"..","short_id":".."}}}
+func singboxReality(ob map[string]any) (pbk, sid, sni string, ok bool) {
+	tls, isTLS := ob["tls"].(map[string]any)
+	if !isTLS {
+		return "", "", "", false
+	}
+	reality, isReality := tls["reality"].(map[string]any)
+	if !isReality {
+		return "", "", "", false
+	}
+	if v, has := reality["enabled"]; has {
+		if b, isBool := v.(bool); isBool && !b {
+			return "", "", "", false
+		}
+	}
+	pbk = strVal(reality["public_key"], "")
+	if pbk == "" {
+		pbk = strVal(reality["public-key"], "")
+	}
+	if pbk == "" {
+		return "", "", "", false
+	}
+	sid = strVal(reality["short_id"], "")
+	if sid == "" {
+		sid = strVal(reality["short-id"], "")
+	}
+	sni = strVal(tls["server_name"], "")
+	if sni == "" {
+		sni = strVal(tls["sni"], "")
+	}
+	return pbk, sid, sni, true
 }
 
 func defaultStr(s, def string) string {
