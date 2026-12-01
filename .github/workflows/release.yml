@@ -75,3 +75,13 @@ jobs:
             LICENSE
             scripts/install.sh
             scripts/uninstall.sh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: daed-next-amd64
+          path: |
+            dist/daed-next-linux-amd64
+            dist/daed-next-linux-x86_64
+          if-no-files-found: error
+          retention-days: 14
