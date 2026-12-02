@@ -309,7 +309,7 @@ func parseSingboxJSON(raw, subID, subTag string) ([]model.Node, error) {
 			// sing-box reality: tls.reality.{enabled,public_key,short_id}
 			// Old code hard-coded security=tls, which dropped pbk/sid
 			// for every reality node as soon as the subscription refreshed.
-			if pbk, sid, rSni, isReality := singboxReality(ob); isReality {
+			if pbk, sid, rSni, fp, isReality := singboxReality(ob); isReality {
 				if rSni != "" {
 					sni = rSni
 				}
@@ -326,6 +326,9 @@ func parseSingboxJSON(raw, subID, subTag string) ([]model.Node, error) {
 				if flow != "" {
 					q.Set("flow", flow)
 				}
+				// dae refuses to build a reality dialer when the link has no
+				// uTLS fingerprint, so always emit one.
+				q.Set("fp", fp)
 				uri = fmt.Sprintf("vless://%s@%s:%d?%s#%s", uuid, host, port, q.Encode(), url.PathEscape(tag))
 			} else {
 				uri = fmt.Sprintf("vless://%s@%s:%d?encryption=none&security=tls&sni=%s&flow=%s#%s", uuid, host, port, url.QueryEscape(sni), url.QueryEscape(flow), url.PathEscape(tag))
@@ -681,18 +684,18 @@ func nestedStr(m map[string]any, k1, k2 string) string {
 
 // singboxReality extracts reality parameters from a sing-box outbound.
 // Shape: {"tls":{"reality":{"enabled":true,"public_key":"..","short_id":".."}}}
-func singboxReality(ob map[string]any) (pbk, sid, sni string, ok bool) {
+func singboxReality(ob map[string]any) (pbk, sid, sni, fp string, ok bool) {
 	tls, isTLS := ob["tls"].(map[string]any)
 	if !isTLS {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	reality, isReality := tls["reality"].(map[string]any)
 	if !isReality {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	if v, has := reality["enabled"]; has {
 		if b, isBool := v.(bool); isBool && !b {
-			return "", "", "", false
+			return "", "", "", "", false
 		}
 	}
 	pbk = strVal(reality["public_key"], "")
@@ -700,7 +703,7 @@ func singboxReality(ob map[string]any) (pbk, sid, sni string, ok bool) {
 		pbk = strVal(reality["public-key"], "")
 	}
 	if pbk == "" {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
 	sid = strVal(reality["short_id"], "")
 	if sid == "" {
@@ -710,7 +713,14 @@ func singboxReality(ob map[string]any) (pbk, sid, sni string, ok bool) {
 	if sni == "" {
 		sni = strVal(tls["sni"], "")
 	}
-	return pbk, sid, sni, true
+	// uTLS fingerprint: tls.utls.fingerprint, default to chrome.
+	if utls, isUTLS := tls["utls"].(map[string]any); isUTLS {
+		fp = strVal(utls["fingerprint"], "")
+	}
+	if fp == "" {
+		fp = "chrome"
+	}
+	return pbk, sid, sni, fp, true
 }
 
 func defaultStr(s, def string) string {
